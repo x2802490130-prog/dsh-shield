@@ -1,16 +1,23 @@
 {
   "name": "dsh-shield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "脱手模式安全网：删除目录先进回收站、删除链接绝不跟随。零审批、零弹窗。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./client/client.js"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ],
+      "platform": "web"
     }
   },
   "files": [

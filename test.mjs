@@ -1,8 +1,9 @@
 // dsh-shield 回归测试：node test.mjs
-import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readdirSync, symlinkSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, existsSync, readdirSync, symlinkSync, rmSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Readable } from 'node:stream'
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 let failures = 0
@@ -24,8 +25,16 @@ function fixture() {
 
 function makeCtx() {
   const handlers = {}
-  const ctx = { on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn) } }
-  return { ctx, handlers }
+  const routes = []
+  const ctx = {
+    on: (ev, fn) => { (handlers[ev] = handlers[ev] || []).push(fn) },
+    off: () => {},
+    effect: (fn) => { const d = fn(); return () => typeof d === 'function' && d() },
+    get: (k) => k === 'webServer' ? { register: (r) => { routes.push(r); return () => {} } } : undefined,
+    root: null,
+  }
+  ctx.root = ctx
+  return { ctx, handlers, routes }
 }
 
 async function run(handlers, exec) {
@@ -125,6 +134,76 @@ async function run(handlers, exec) {
   const exec = { name: 'bash', arguments: { command: 'npm install', cwd: fx.work } }
   await run(handlers, exec)
   check('非删除命令不受影响', exec.arguments.command === 'npm install')
+  rmSync(fx.root, { recursive: true, force: true })
+}
+
+
+// ── v0.2：回收站管理 API + 自动清理 ──
+{
+  const fx = fixture()
+  const target = join(fx.work, 'victim')
+  mkdirSync(target, { recursive: true })
+  writeFileSync(join(target, 'z.txt'), 'z')
+  const { ctx, handlers, routes } = makeCtx()
+  mod.apply(ctx, { trashRoot: fx.trash })
+  const exec = { name: 'bash', arguments: { command: 'rm -rf ' + target, cwd: fx.work } }
+  for (const fn of handlers['tools/execute'] || []) await fn(exec, () => {})
+  const apiRes = () => { const r = { code: 0, headers: {}, body: '' }; r.writeHead = (s, h) => { r.code = s; if (h) r.headers = h }; r.end = (b) => { r.body = b || '' }; return r }
+  const lbReq = (method, body) => Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { method, headers: {}, socket: { remoteAddress: '127.0.0.1' } })
+
+  const listRoute = routes.find(r => r.path === '/api/dsh-shield/trash')
+  let res = apiRes()
+  await listRoute.handler(lbReq('GET'), res)
+  const entries = JSON.parse(res.body).entries
+  check('回收站列表含条目', res.code === 200 && entries.length === 1, entries.length + ' 条')
+  check('条目含原路径', entries[0] && entries[0].original === target)
+
+  const restoreRoute = routes.find(r => r.path === '/api/dsh-shield/trash/restore')
+  res = apiRes()
+  await restoreRoute.handler(lbReq('POST', JSON.stringify({ id: entries[0].id })), res)
+  check('恢复回原位置', res.code === 200 && existsSync(join(target, 'z.txt')))
+
+  // 再次删除 → purge
+  mkdirSync(target, { recursive: true })
+  for (const fn of handlers['tools/execute'] || []) await fn(exec, () => {})
+  res = apiRes()
+  await listRoute.handler(lbReq('GET'), res)
+  const e2 = JSON.parse(res.body).entries
+  check('再次删除后列表 1 条', e2.length === 1)
+  const purgeRoute = routes.find(r => r.path === '/api/dsh-shield/trash/purge')
+  res = apiRes()
+  await purgeRoute.handler(lbReq('POST', JSON.stringify({ id: e2[0].id })), res)
+  res = apiRes()
+  await listRoute.handler(lbReq('GET'), res)
+  check('purge 后清空', JSON.parse(res.body).entries.length === 0)
+
+  // empty + 非本机
+  const emptyRoute = routes.find(r => r.path === '/api/dsh-shield/trash/empty')
+  res = apiRes()
+  await emptyRoute.handler(lbReq('POST'), res)
+  check('empty 200', res.code === 200)
+  res = apiRes()
+  await listRoute.handler(Object.assign(Readable.from([]), { method: 'GET', headers: {}, socket: { remoteAddress: '192.168.1.9' } }), res)
+  check('非本机 403', res.code === 403)
+
+  rmSync(fx.root, { recursive: true, force: true })
+}
+
+// ── 自动清理：过期条目 ──
+{
+  const fx = fixture()
+  const oldEntry = join(fx.trash, '2020-01-01', 'old-dir-1')
+  mkdirSync(oldEntry, { recursive: true })
+  writeFileSync(join(oldEntry, 'o.txt'), 'o')
+  const oldTime = new Date('2020-01-02T00:00:00Z')
+  utimesSync(oldEntry, oldTime, oldTime)
+  const freshEntry = join(fx.trash, '2026-01-01', 'new-dir-1')
+  mkdirSync(freshEntry, { recursive: true })
+  writeFileSync(join(freshEntry, 'n.txt'), 'n')
+  const { ctx } = makeCtx()
+  mod.apply(ctx, { trashRoot: fx.trash, retentionDays: 14 })
+  check('过期条目被自动清理', existsSync(oldEntry) === false, 'old=' + existsSync(oldEntry))
+  check('新鲜条目保留', existsSync(freshEntry))
   rmSync(fx.root, { recursive: true, force: true })
 }
 
