@@ -207,5 +207,70 @@ async function run(handlers, exec) {
   rmSync(fx.root, { recursive: true, force: true })
 }
 
+
+// ── v0.3：glob 抢救 ──
+{
+  const fx = fixture()
+  const parent = join(fx.work, 'proj')
+  mkdirSync(join(parent, 'sub'), { recursive: true })
+  writeFileSync(join(parent, 'a.txt'), 'a')
+  writeFileSync(join(parent, 'b.log'), 'b')
+  writeFileSync(join(parent, '.hidden'), 'h')
+  writeFileSync(join(parent, 'sub', 'c.txt'), 'c')
+  const { ctx, handlers } = makeCtx()
+  mod.apply(ctx, { trashRoot: fx.trash })
+  const exec = { name: 'bash', arguments: { command: 'rm -rf ' + parent + '/*', cwd: fx.work } }
+  for (const fn of handlers['tools/execute'] || []) await fn(exec, () => {})
+  check('glob：父目录保留', existsSync(parent))
+  check('glob：a.txt 已抢救', existsSync(join(parent, 'a.txt')) === false)
+  check('glob：b.log 已抢救', existsSync(join(parent, 'b.log')) === false)
+  check('glob：sub 已抢救', existsSync(join(parent, 'sub')) === false)
+  check('glob：点文件不动', existsSync(join(parent, '.hidden')))
+  // 回收站应有 3 条
+  const trashCount = readdirSync(fx.trash).filter(d => !d.startsWith('.')).reduce((s, d) => {
+    try { return s + readdirSync(join(fx.trash, d)).filter(n => !n.startsWith('.')).length } catch { return s }
+  }, 0)
+  check('glob：回收站 3 条', trashCount === 3, trashCount + ' 条')
+  rmSync(fx.root, { recursive: true, force: true })
+}
+
+// glob 后缀过滤
+{
+  const fx = fixture()
+  const parent = join(fx.work, 'logs')
+  mkdirSync(parent, { recursive: true })
+  writeFileSync(join(parent, 'x.log'), 'x')
+  writeFileSync(join(parent, 'keep.txt'), 'keep')
+  const { ctx, handlers } = makeCtx()
+  mod.apply(ctx, { trashRoot: fx.trash })
+  const exec = { name: 'bash', arguments: { command: 'rm -rf ' + parent + '/*.log', cwd: fx.work } }
+  for (const fn of handlers['tools/execute'] || []) await fn(exec, () => {})
+  check('后缀 glob：x.log 已抢救', existsSync(join(parent, 'x.log')) === false)
+  check('后缀 glob：keep.txt 未动', existsSync(join(parent, 'keep.txt')))
+  rmSync(fx.root, { recursive: true, force: true })
+}
+
+// glob 父目录是链接 → 抢救目标内容
+{
+  const fx = fixture()
+  const real = join(fx.work, 'real')
+  mkdirSync(real, { recursive: true })
+  writeFileSync(join(real, 'precious.txt'), 'p')
+  const link = join(fx.work, 'link')
+  let linkOk = true
+  try { symlinkSync(real, link, 'junction') } catch { try { symlinkSync(real, link, 'dir') } catch { linkOk = false } }
+  if (!linkOk) {
+    console.log('⚠ 本机无法创建链接，跳过链接 glob 测试')
+  } else {
+    const { ctx, handlers } = makeCtx()
+    mod.apply(ctx, { trashRoot: fx.trash })
+    const exec = { name: 'bash', arguments: { command: 'rm -rf ' + link + '/*', cwd: fx.work } }
+    for (const fn of handlers['tools/execute'] || []) await fn(exec, () => {})
+    check('链接 glob：目标内容已抢救', existsSync(join(real, 'precious.txt')) === false)
+    check('链接本身保留', existsSync(link))
+  }
+  rmSync(fx.root, { recursive: true, force: true })
+}
+
 console.log(failures === 0 ? '\n✅ 全部通过' : '\n❌ 有 ' + failures + ' 项失败')
 process.exit(failures === 0 ? 0 : 1)

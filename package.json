@@ -1,6 +1,6 @@
 {
   "name": "dsh-shield",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "脱手模式安全网：删除目录先进回收站、删除链接绝不跟随。零审批、零弹窗。",
   "type": "module",
   "main": "lib/index.js",
