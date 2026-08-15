@@ -1,0 +1,4 @@
+# Shield bundle patch.
+- insert:
+    - id: dsh-shield
+      name: 'dsh-shield'

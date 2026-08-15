@@ -1,0 +1,32 @@
+{
+  "name": "dsh-shield",
+  "version": "0.1.0",
+  "description": "脱手模式安全网：删除目录先进回收站、删除链接绝不跟随。零审批、零弹窗。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "safety",
+    "trash",
+    "symlink",
+    "rm"
+  ],
+  "license": "MIT"
+}
